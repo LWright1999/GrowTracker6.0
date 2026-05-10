@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GrowTracker Pro</title>
+    <style>
+        :root { --primary: #2e7d32; --accent: #fbc02d; --bg: #f1f8e9; --text: #1b5e20; --tip-bg: #e3f2fd; --tip-text: #0d47a1; --alert: #d32f2f; }
+        body { font-family: -apple-system, system-ui; background: var(--bg); color: var(--text); margin: 0; padding: 15px; padding-bottom: 50px; }
+        .card { background: white; padding: 15px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); margin-bottom: 20px; position: relative; }
+        label { font-size: 11px; font-weight: bold; display: block; margin-top: 10px; text-transform: uppercase; color: #666; }
+        input, select, textarea, button { width: 100%; padding: 12px; margin: 5px 0; border-radius: 8px; border: 1px solid #ddd; box-sizing: border-box; font-size: 16px; }
+        button { background: var(--primary); color: white; border: none; font-weight: bold; margin-top: 10px; cursor: pointer; }
+        
+        .autocomplete-container { position: relative; width: 100%; }
+        .autocomplete-results { 
+            position: absolute; top: 100%; left: 0; right: 0; 
+            background: white; border: 1px solid #ccc; border-radius: 0 0 8px 8px; 
+            z-index: 1000; max-height: 200px; overflow-y: auto; display: none;
+        }
+        .autocomplete-results div { padding: 12px; cursor: pointer; border-bottom: 1px solid #eee; }
+
+        .plant-item { border-left: 8px solid var(--primary); padding: 15px; margin-bottom: 15px; background: #fff; border-radius: 0 15px 15px 0; position: relative; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .badge { background: #e8f5e9; padding: 3px 10px; border-radius: 8px; font-weight: bold; color: var(--primary); font-size: 11px; display: inline-block; margin-top: 5px; }
+        .progress-container { background: #eee; border-radius: 10px; height: 10px; margin-top: 15px; overflow: hidden; }
+        .progress-bar { background: var(--primary); height: 100%; transition: width 0.5s; }
+        .update-box { background: #f9f9f9; padding: 10px; border-radius: 8px; margin-top: 10px; border: 1px dashed #ccc; display: none; }
+        .delete-btn { background: var(--alert); width: auto; padding: 5px 10px; font-size: 11px; position: absolute; right: 10px; top: 10px; border-radius: 5px; }
+    </style>
+</head>
+<body>
+
+    <h2 style="text-align:center; color:var(--primary);">🌿 GrowTracker Pro</h2>
+
+    <div class="card">
+        <strong>Add New Strain</strong>
+        <div class="autocomplete-container">
+            <input type="text" id="strainInput" placeholder="Search strain database..." autocomplete="off">
+            <div id="results" class="autocomplete-results"></div>
+        </div>
+        <div id="strainTip" style="font-size:12px; color:var(--tip-text); margin-top:5px; display:none;"></div>
+        <button onclick="addPlant()">Add to Garden</button>
+    </div>
+
+    <div id="plantList"></div>
+
+    <script>
+        const strainDB = [
+            { name: "Blueberry Auto (Ice Head Seeds)", ph: 6.1, harvest: 65 },
+            { name: "Magnum XL Auto (Dr.Tricome)", ph: 6.4, harvest: 75 },
+            { name: "Auto Jack x Auto Critical (Ice Head Seeds)", ph: 6.2, harvest: 70 },
+            { name: "Amnesia Haze", ph: 6.3, harvest: 84 },
+            { name: "White Widow", ph: 6.2, harvest: 65 },
+            { name: "Northern Lights", ph: 6.2, harvest: 60 }
+        ];
+
+        let plants = JSON.parse(localStorage.getItem('growProData')) || [];
+
+        // UI: Search Logic
+        const input = document.getElementById('strainInput');
+        const results = document.getElementById('results');
+        input.addEventListener('input', () => {
+            const val = input.value.toLowerCase();
+            results.innerHTML = '';
+            if (val.length < 1) { results.style.display = 'none'; return; }
+            const matches = strainDB.filter(s => s.name.toLowerCase().includes(val));
+            matches.forEach(match => {
+                const item = document.createElement('div');
+                item.innerText = match.name;
+                item.onclick = () => { input.value = match.name; results.style.display = 'none'; };
+                results.appendChild(item);
+            });
+            results.style.display = 'block';
+        });
+
+        function getAutoStage(days) {
+            if (days <= 3) return "Germination Stage";
+            if (days <= 17) return "Seedling Stage";
+            if (days <= 45) return "Vegetative Stage";
+            if (days <= 66) return "Early Flower";
+            return "Late Flower (Ripening)";
+        }
+
+        function renderPlants() {
+            const list = document.getElementById('plantList');
+            list.innerHTML = '';
+            plants.forEach((p, i) => {
+                const daysPast = Math.floor((new Date() - new Date(p.timestamp)) / 86400000);
+                const currentStage = getAutoStage(daysPast);
+                const progress = Math.min(100, (daysPast / p.totalCycle) * 100);
+                const daysRemaining = Math.max(0, p.totalCycle - daysPast);
+
+                list.innerHTML += `
+                    <div class="plant-item">
+                        <strong>${p.strain}</strong>
+                        <button class="delete-btn" onclick="deletePlant(${i})">X</button>
+                        <br>
+                        <span class="badge">${currentStage}</span>
+                        <span class="badge" style="background:#fff3e0; color:#e65100;">Day ${daysPast}</span>
+                        <span class="badge" style="background:#e1f5fe; color:#01579b;">Target pH: ${p.ph}</span>
+                        
+                        <div class="progress-container"><div class="progress-bar" style="width: ${progress}%"></div></div>
+                        <span style="font-size:11px; font-weight:bold; color:var(--alert);">🏁 ${daysRemaining} Days to Harvest</span>
+                        
+                        <div style="margin-top:10px; font-size:13px;">
+                            <strong>Last Feed:</strong> <span id="feed-${i}">${p.lastFeed || 'No data yet'}</span>
+                        </div>
+
+                        <button onclick="toggleUpdate(${i})" style="background:#607d8b; font-size:12px; width:auto; padding:5px 15px;">Update Feed</button>
+                        
+                        <div id="update-box-${i}" class="update-box">
+                            <label>pH Level Used</label>
+                            <input type="number" id="new-ph-${i}" step="0.1" value="${p.ph}">
+                            <label>Nutrient Mix / Notes</label>
+                            <textarea id="new-notes-${i}" placeholder="e.g. Runtzyme 1ml, PK Phite 1ml..."></textarea>
+                            <button onclick="saveUpdate(${i})" style="width:100%;">Save Log</button>
+                        </div>
+                    </div>`;
+            });
+        }
+
+        function addPlant() {
+            if(!input.value) return;
+            const match = strainDB.find(s => s.name === input.value) || { ph: 6.2, harvest: 70 };
+            plants.push({
+                strain: input.value,
+                timestamp: new Date().toISOString(),
+                ph: match.ph,
+                totalCycle: match.harvest,
+                lastFeed: ""
+            });
+            saveAndRefresh();
+            input.value = '';
+        }
+
+        function toggleUpdate(i) {
+            const box = document.getElementById(`update-box-${i}`);
+            box.style.display = box.style.display === 'block' ? 'none' : 'block';
+        }
+
+        function saveUpdate(i) {
+            const phUsed = document.getElementById(`new-ph-${i}`).value;
+            const notes = document.getElementById(`new-notes-${i}`).value;
+            plants[i].lastFeed = `pH ${phUsed} - ${notes} (Updated Day ${Math.floor((new Date() - new Date(plants[i].timestamp)) / 86400000)})`;
+            saveAndRefresh();
+        }
+
+        function deletePlant(i) {
+            if(confirm("Delete plant?")) { plants.splice(i, 1); saveAndRefresh(); }
+        }
+
+        function saveAndRefresh() {
+            localStorage.setItem('growProData', JSON.stringify(plants));
+            renderPlants();
+        }
+
+        document.addEventListener('click', (e) => { if (e.target !== input) results.style.display = 'none'; });
+        renderPlants();
+    </script>
+</body>
+</html>
